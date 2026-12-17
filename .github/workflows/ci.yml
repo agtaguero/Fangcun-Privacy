@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: privacy/requirements.txt
+      - name: Build and verify source archive
+        shell: bash
+        run: |
+          version=$(cat VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          root="Fangcun-Privacy-$version"
+          mkdir -p dist
+          git archive --format=zip --prefix="$root/" --output="dist/$root-source.zip" HEAD
+          cd dist
+          sha256sum "$root-source.zip" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          unzip -q "$root-source.zip" -d "$RUNNER_TEMP"
+          echo "SOURCE_DIR=$RUNNER_TEMP/$root" >> "$GITHUB_ENV"
+      - name: Install dependencies from the extracted package
+        run: |
+          cd "$SOURCE_DIR"
+          python -m pip install -r privacy/requirements.txt
+          python -B -m privacy --help
+      - name: Run unit tests and processing workers
+        run: |
+          cd "$SOURCE_DIR"
+          python -B -m unittest privacy.tests.test_privacy -v
+      - name: Test browser workflows and downloads
+        run: |
+          cd "$SOURCE_DIR"
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          python -B privacy/tests/browser.py
+      - uses: actions/upload-artifact@v6
+        with:
+          name: source
+          path: |
+            dist/Fangcun-Privacy-*-source.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
